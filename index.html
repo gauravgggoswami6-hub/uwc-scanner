@@ -216,12 +216,9 @@
         {
           // Conservative scan rate improves reliability on mid-range phones.
           fps: 10,
-          // Keep the scan window large and proportional to the live preview.
-          qrbox: function(viewfinderWidth, viewfinderHeight) {
-            const size = Math.floor(Math.min(viewfinderWidth, viewfinderHeight) * 0.88);
-            return { width: size, height: size };
-          },
-          // Let the browser choose the camera's natural preview ratio/resolution.
+          // No qrbox: scan the FULL camera frame, so QR codes can be
+          // detected anywhere in the preview instead of only inside a centre box.
+          // Keep the browser's natural camera ratio/resolution for stability.
           disableFlip: false
         },
         async function(decodedText) {
@@ -252,7 +249,7 @@
           sendToERP(boxId, soNo, scanMode);
         }
       );
-      resultBox.textContent = mode + ' CAMERA READY - QR ko scan box ke andar rakhein. Camera stable rakhein.';
+      resultBox.textContent = mode + ' CAMERA READY - QR ko camera ke poore frame mein laayein. Camera stable rakhein.';
     } catch (error) {
       processing = false;
       resultBox.textContent = 'CAMERA ERROR: ' + (error.message || String(error));
