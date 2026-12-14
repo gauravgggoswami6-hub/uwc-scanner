@@ -17,6 +17,9 @@
     #reader video{width:100%!important;height:auto!important;object-fit:cover}#status{padding:13px;background:#f1f5f9;border-radius:9px;white-space:pre-wrap;line-height:1.5;margin:12px 0;overflow-wrap:anywhere}
     table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}th,td{padding:9px;border:1px solid #e2e8f0;text-align:left}th{background:#f1f5f9}
     .hidden{display:none}.part-search{display:flex;gap:8px;align-items:center}.part-search input{flex:1}.tag{display:inline-block;padding:5px 9px;background:#dbeafe;color:#1d4ed8;border-radius:20px;font-weight:bold}
+    .verify-panel{margin-top:18px;padding:15px;border:1px solid #cbd5e1;border-radius:12px;background:#f8fafc}
+    .verify-actions{display:flex;gap:10px;flex-wrap:wrap}.verify-actions button{min-width:120px}
+    button.yes{background:#15803d}button.no{background:#b91c1c}
     @media(max-width:520px){body{padding:9px}.wrap{padding:15px;margin:5px auto}.part-search{display:block}.part-search button{width:100%;margin:0 0 10px}}
   </style>
 </head>
@@ -50,6 +53,17 @@
   <section id="details" class="hidden">
     <h3 id="boxTitle"></h3><div id="boxMeta" class="muted"></div>
     <div style="overflow-x:auto"><table><thead><tr><th>PART CODE</th><th>PART NAME</th><th>LENGTH</th><th>WIDTH</th><th>THICKNESS</th><th>MATERIAL</th><th>QTY</th></tr></thead><tbody id="parts"></tbody></table></div>
+    <div id="verifyPanel" class="verify-panel hidden">
+      <h3>Physical Box Verification</h3>
+      <p class="muted">Box ko details se physically compare karein. YES ya NO select karein. NO hone par reason likhna zaroori hai. Is step se Box Status change nahi hoga; Supervisor approval ke baad hi update hoga.</p>
+      <label for="verifyRemark"><b>Remark (NO / mismatch ke liye required)</b></label>
+      <input id="verifyRemark" type="text" maxlength="300" placeholder="Mismatch ka reason likhein">
+      <div class="verify-actions">
+        <button id="verifyYesButton" class="yes" onclick="submitBoxVerification('YES')">YES — MATCH</button>
+        <button id="verifyNoButton" class="no" onclick="submitBoxVerification('NO')">NO — MISMATCH</button>
+      </div>
+      <div id="verifyStatus" class="muted"></div>
+    </div>
   </section>
   <section id="searchResults" class="hidden"><h3>Matching Dispatched Boxes</h3><div id="matches"></div></section>
 </div>
@@ -61,6 +75,7 @@
   let googleIdToken='',sessionToken='',scanner=null,busy=false,requestNumber=0;
   const pendingRequests={};
   const statusEl=document.getElementById('status');
+  let currentBoxResult=null,verificationSubmitted=false;
 
   function sendRequest(fields,callback){
     const requestId='UWC-LOOKUP-'+Date.now()+'-'+(++requestNumber);fields.requestId=requestId;
@@ -84,9 +99,50 @@
   function parseQR(raw){let boxId='',soNo='';try{const u=new URL(raw);boxId=u.searchParams.get('box')||u.searchParams.get('boxId')||'';soNo=u.searchParams.get('so')||u.searchParams.get('soNo')||u.searchParams.get('so_no')||'';}catch(e){try{const p=JSON.parse(raw);boxId=p.boxId||p.box||'';soNo=p.soNo||p.so||p.so_no||'';}catch(e2){if(/^BOX-[A-Z0-9-]+$/i.test(String(raw).trim()))boxId=String(raw).trim();}}return{boxId:String(boxId).trim(),soNo:String(soNo).trim()};}
   async function startCamera(){if(scanner||busy)return;if(!sessionToken){statusEl.textContent='Login required.';return;}if(!window.isSecureContext||!navigator.mediaDevices){statusEl.textContent='Camera ke liye HTTPS browser required hai.';return;}if(typeof Html5Qrcode==='undefined'){statusEl.textContent='QR scanner library load nahi hui. Internet check karein.';return;}scanner=new Html5Qrcode('reader',{verbose:false,formatsToSupport:[Html5QrcodeSupportedFormats.QR_CODE]});statusEl.textContent='Camera starting...';try{await scanner.start({facingMode:'environment'},{fps:10,disableFlip:false},async function(raw){if(busy)return;busy=true;const q=parseQR(raw);if(!q.boxId){statusEl.textContent='QR mein valid Box ID nahi mila.';busy=false;return;}await stopCamera();lookupBox(q.boxId,q.soNo);});statusEl.textContent='Camera ready — QR ko camera ke poore frame mein laayein.';}catch(e){scanner=null;statusEl.textContent='Camera error: '+(e.message||e);}}
   async function stopCamera(){if(!scanner)return;const old=scanner;scanner=null;try{if(old.isScanning)await old.stop();old.clear();}catch(e){}}
-  async function resetScanner(){await stopCamera();busy=false;document.getElementById('details').classList.add('hidden');statusEl.textContent='Ready. Agla Box QR scan karein.';}
+  async function resetScanner(){await stopCamera();busy=false;currentBoxResult=null;verificationSubmitted=false;document.getElementById('details').classList.add('hidden');document.getElementById('verifyPanel').classList.add('hidden');document.getElementById('verifyRemark').value='';document.getElementById('verifyStatus').textContent='';statusEl.textContent='Ready. Agla Box QR scan karein.';}
   function lookupBox(boxId,soNo){if(!sessionToken){showLoginPanel('Session expire ho gaya. Dobara Google Sign-In aur PIN login karein.');busy=false;return;}statusEl.textContent='Box details loading: '+boxId;sendRequest({action:'lookup',token:sessionToken,boxId:boxId,soNo:soNo||''},function(res){if(res&&res.success){showBox(res);}else if(isSessionError(res)){busy=false;showLoginPanel('Session expire ho gaya. Dobara Google Sign-In aur PIN login karein.');}else{statusEl.textContent='Lookup failed: '+((res&&res.message)||'Unknown ERP error');busy=false;}});}
-  function showBox(result){document.getElementById('details').classList.remove('hidden');document.getElementById('boxTitle').textContent='BOX: '+result.boxId+' | '+result.status;document.getElementById('boxMeta').textContent='SO: '+result.soNo+' | PO: '+result.poNo+' | Total Qty: '+result.totalQty+' | Weight: '+Number(result.totalWeight||0).toFixed(3)+' KG';const body=document.getElementById('parts');body.innerHTML='';(result.parts||[]).forEach(p=>{const tr=document.createElement('tr');[p.partCode,p.partName,p.length,p.width,p.thickness,p.material,p.allocatedQty!=null?p.allocatedQty:(p.packedQty!=null?p.packedQty:'-')].forEach(v=>{const td=document.createElement('td');td.textContent=v==null||v===''?'-':v;tr.appendChild(td);});body.appendChild(tr);});statusEl.textContent=(result.parts||[]).length+' part line(s) found. Read-only lookup complete.';busy=false;}
+  function showBox(result){
+    currentBoxResult=result;
+    verificationSubmitted=false;
+    document.getElementById('details').classList.remove('hidden');
+    document.getElementById('boxTitle').textContent='BOX: '+result.boxId+' | '+result.status;
+    document.getElementById('boxMeta').textContent='SO: '+result.soNo+' | PO: '+result.poNo+' | Total Qty: '+result.totalQty+' | Weight: '+Number(result.totalWeight||0).toFixed(3)+' KG';
+    const body=document.getElementById('parts');body.innerHTML='';
+    (result.parts||[]).forEach(p=>{const tr=document.createElement('tr');[p.partCode,p.partName,p.length,p.width,p.thickness,p.material,p.allocatedQty!=null?p.allocatedQty:(p.packedQty!=null?p.packedQty:'-')].forEach(v=>{const td=document.createElement('td');td.textContent=v==null||v===''?'-':v;tr.appendChild(td);});body.appendChild(tr);});
+    const panel=document.getElementById('verifyPanel');
+    const eligible=String(result.status||'').trim().toUpperCase()==='DISPATCHED' && result.boxId && result.soNo && result.poNo;
+    panel.classList.toggle('hidden',!eligible);
+    document.getElementById('verifyRemark').value='';
+    document.getElementById('verifyStatus').textContent=eligible?'Physical comparison ke baad YES ya NO select karein.':'Verification sirf DISPATCHED status wale box ke liye available hai.';
+    document.getElementById('verifyYesButton').disabled=!eligible;
+    document.getElementById('verifyNoButton').disabled=!eligible;
+    statusEl.textContent=(result.parts||[]).length+' part line(s) found. Box details loaded.';
+    busy=false;
+  }
+  function submitBoxVerification(checkResult){
+    if(!sessionToken){showLoginPanel('Session expire ho gaya. Dobara Google Sign-In aur PIN login karein.');return;}
+    if(!currentBoxResult||verificationSubmitted||busy)return;
+    const remark=document.getElementById('verifyRemark').value.trim();
+    if(checkResult==='NO'&&!remark){document.getElementById('verifyStatus').textContent='NO select kiya hai. Kripya mismatch ka reason likhein.';document.getElementById('verifyRemark').focus();return;}
+    if(String(currentBoxResult.status||'').trim().toUpperCase()!=='DISPATCHED'){document.getElementById('verifyStatus').textContent='Yeh box ab DISPATCHED status mein nahi hai. Verification submit nahi hui.';return;}
+    busy=true;
+    document.getElementById('verifyYesButton').disabled=true;
+    document.getElementById('verifyNoButton').disabled=true;
+    document.getElementById('verifyStatus').textContent='Verification submit ho rahi hai...';
+    sendRequest({action:'verify',token:sessionToken,boxId:currentBoxResult.boxId,soNo:currentBoxResult.soNo,poNo:currentBoxResult.poNo,checkResult:checkResult,remark:remark},function(res){
+      busy=false;
+      if(res&&res.success){
+        verificationSubmitted=true;
+        document.getElementById('verifyStatus').textContent=res.message||('Operator check '+checkResult+' record ho gaya. Supervisor approval pending hai.');
+        statusEl.textContent='Verification record ho gaya. Box status Supervisor approval tak change nahi hoga.';
+      }else{
+        document.getElementById('verifyYesButton').disabled=false;
+        document.getElementById('verifyNoButton').disabled=false;
+        if(isSessionError(res)){showLoginPanel('Session expire ho gaya. Dobara Google Sign-In aur PIN login karein.');return;}
+        document.getElementById('verifyStatus').textContent=(res&&res.message)||'Verification save nahi hui. Dobara try karein.';
+      }
+    });
+  }
   function searchPartCode(){const code=document.getElementById('partCodeInput').value.trim();if(!sessionToken){showLoginPanel('Session expire ho gaya. Dobara Google Sign-In aur PIN login karein.');return;}if(!code){statusEl.textContent='Part Code enter karein.';return;}statusEl.textContent='Matching dispatched boxes search ho rahe hain...';sendRequest({action:'partsearch',token:sessionToken,partCode:code},function(res){if(!res||!res.success){if(isSessionError(res)){showLoginPanel('Session expire ho gaya. Dobara Google Sign-In aur PIN login karein.');return;}statusEl.textContent='Search failed: '+((res&&res.message)||'Unknown error');return;}const target=document.getElementById('matches');target.innerHTML='';(res.boxes||[]).forEach(b=>{const btn=document.createElement('button');btn.className='secondary';btn.textContent=b.boxId+' | SO '+b.soNo+' | PO '+b.poNo;btn.onclick=()=>lookupBox(b.boxId,b.soNo);target.appendChild(btn);});document.getElementById('searchResults').classList.remove('hidden');statusEl.textContent=(res.boxes||[]).length+' matching dispatched box(es) found.';});}
   window.addEventListener('beforeunload',stopCamera);restoreLogin();
 </script>
