@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UWC Box Lookup Scanner</title>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    *{box-sizing:border-box}body{margin:0;padding:18px;background:#eef2f7;color:#172033;font-family:Arial,sans-serif}
+    .wrap{max-width:760px;margin:12px auto;background:#fff;padding:22px;border-radius:16px;box-shadow:0 4px 18px #0001}
+    h2{margin:0 0 8px;font-size:25px}.muted{color:#64748b;font-size:14px;line-height:1.5}
+    button{border:0;border-radius:9px;padding:14px 18px;color:#fff;background:#0f766e;font-weight:bold;cursor:pointer;margin:8px 6px 8px 0}
+    button.secondary{background:#475569}button:disabled{opacity:.55;cursor:not-allowed}
+    input{width:100%;padding:13px;border:1px solid #cbd5e1;border-radius:8px;font-size:16px;margin:8px 0 12px}
+    #reader{width:100%;max-width:560px;min-height:280px;margin:18px auto;overflow:hidden;border-radius:12px;background:#f8fafc}
+    #reader video{width:100%!important;height:auto!important;object-fit:cover}#status{padding:13px;background:#f1f5f9;border-radius:9px;white-space:pre-wrap;line-height:1.5;margin:12px 0;overflow-wrap:anywhere}
+    table{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}th,td{padding:9px;border:1px solid #e2e8f0;text-align:left}th{background:#f1f5f9}
+    .hidden{display:none}.part-search{display:flex;gap:8px;align-items:center}.part-search input{flex:1}.tag{display:inline-block;padding:5px 9px;background:#dbeafe;color:#1d4ed8;border-radius:20px;font-weight:bold}
+    @media(max-width:520px){body{padding:9px}.wrap{padding:15px;margin:5px auto}.part-search{display:block}.part-search button{width:100%;margin:0 0 10px}}
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <h2>SCAN BOX QR — CONTENTS ONLY</h2>
+  <div class="muted">Read-only scanner. Is page se Packing ya Dispatch status change nahi hoga.</div>
+
+  <section id="loginPanel">
+    <h3>Google Account Login</h3>
+    <p id="googleStatus" class="muted">Pehle apne Google account se sign in karein.</p>
+    <div id="googleButton"></div>
+    <label for="pinInput"><b>Enter 6-Digit Scanner PIN</b></label>
+    <input id="pinInput" type="password" inputmode="numeric" maxlength="6" placeholder="Enter Scanner PIN" disabled>
+    <button id="loginButton" onclick="loginOperator()" disabled>LOGIN</button>
+  </section>
+
+  <section id="scannerPanel" class="hidden">
+    <button onclick="startCamera()">START CAMERA</button>
+    <button class="secondary" onclick="stopCamera()">STOP CAMERA</button>
+    <button class="secondary" onclick="resetScanner()">SCAN NEXT BOX</button>
+    <div id="reader"></div>
+    <div class="muted">QR sticker ko camera ke poore frame mein laayein. Camera ke liye browser permission Allow honi chahiye.</div>
+    <hr style="border:0;border-top:1px solid #e2e8f0;margin:20px 0">
+    <h3>Search by Part Code</h3>
+    <div class="part-search"><input id="partCodeInput" placeholder="Civom ka Part Code enter karein"><button onclick="searchPartCode()">SEARCH</button></div>
+  </section>
+
+  <div id="status">Google account se sign in karke Scanner PIN enter karein.</div>
+  <section id="details" class="hidden">
+    <h3 id="boxTitle"></h3><div id="boxMeta" class="muted"></div>
+    <div style="overflow-x:auto"><table><thead><tr><th>PART CODE</th><th>PART NAME</th><th>LENGTH</th><th>WIDTH</th><th>THICKNESS</th><th>MATERIAL</th><th>QTY</th></tr></thead><tbody id="parts"></tbody></table></div>
+  </section>
+  <section id="searchResults" class="hidden"><h3>Matching Dispatched Boxes</h3><div id="matches"></div></section>
+</div>
+<iframe name="erpPostFrame" id="erpPostFrame" style="display:none"></iframe>
+<script>
+  const ERP_URL = 'https://script.google.com/macros/s/AKfycbxYAWxepPk5fkHWp0565Od5i1kPKDL1BeJWeKS-ZyUefoZbppViAsvIsQU-Mq8qb-iikQ/exec';
+  const GOOGLE_CLIENT_ID = '331779015736-p8a7n17clh4rg088s4qidvvgbsuok7jq.apps.googleusercontent.com';
+  const TOKEN_KEY = 'UWC_SCANNER_SESSION';
+  let googleIdToken='',sessionToken='',scanner=null,busy=false,requestNumber=0;
+  const pendingRequests={};
+  const statusEl=document.getElementById('status');
+
+  function sendRequest(fields,callback){
+    const requestId='UWC-LOOKUP-'+Date.now()+'-'+(++requestNumber);fields.requestId=requestId;
+    let timeout;
+    pendingRequests[requestId]=function(response,type){clearTimeout(timeout);callback(response,type);};
+    timeout=setTimeout(function(){if(!pendingRequests[requestId])return;delete pendingRequests[requestId];callback({success:false,message:'ERP response timeout. Internet check karein.'},'');},25000);
+    const form=document.createElement('form');form.method='POST';form.action=ERP_URL;form.target='erpPostFrame';form.style.display='none';
+    Object.keys(fields).forEach(function(key){const input=document.createElement('input');input.type='hidden';input.name=key;input.value=String(fields[key]==null?'':fields[key]);form.appendChild(input);});
+    document.body.appendChild(form);form.submit();form.remove();
+  }
+  window.addEventListener('message',function(event){let host='';try{host=new URL(event.origin).hostname;}catch(e){}if(host!=='script.google.com'&&!host.endsWith('.googleusercontent.com'))return;const data=event.data||{};const cb=pendingRequests[data.requestId];if(!cb)return;delete pendingRequests[data.requestId];cb(data.response,data.type);});
+
+  function handleGoogleCredential(response){googleIdToken=response&&response.credential?response.credential:'';if(!googleIdToken){document.getElementById('googleStatus').textContent='Google Sign-In failed. Dobara try karein.';return;}document.getElementById('googleStatus').textContent='Google sign-in ho gaya. Ab Scanner PIN enter karein.';document.getElementById('pinInput').disabled=false;document.getElementById('loginButton').disabled=false;document.getElementById('pinInput').focus();}
+  function initializeGoogleLogin(){if(!window.google||!google.accounts||!google.accounts.id){setTimeout(initializeGoogleLogin,400);return;}google.accounts.id.initialize({client_id:GOOGLE_CLIENT_ID,callback:handleGoogleCredential,auto_select:false,cancel_on_tap_outside:true});google.accounts.id.renderButton(document.getElementById('googleButton'),{theme:'outline',size:'large',text:'signin_with',shape:'rectangular',width:280});}
+  function loginOperator(){const pin=document.getElementById('pinInput').value.trim();if(!googleIdToken){statusEl.textContent='Pehle Google Sign-In karein.';return;}if(!/^\d{6}$/.test(pin)){statusEl.textContent='6-digit PIN enter karein.';return;}document.getElementById('loginButton').disabled=true;statusEl.textContent='Verifying account and PIN...';sendRequest({action:'login',pin:pin,idToken:googleIdToken},function(res){document.getElementById('pinInput').value='';if(res&&res.success&&res.token){sessionToken=res.token;try{localStorage.setItem(TOKEN_KEY,sessionToken);}catch(e){}showScanner();}else{document.getElementById('loginButton').disabled=false;statusEl.textContent=(res&&res.message)||'Login failed.';}});}
+  function showScanner(){document.getElementById('loginPanel').classList.add('hidden');document.getElementById('scannerPanel').classList.remove('hidden');statusEl.textContent='Login successful. QR scan karein ya Part Code search karein.';}
+  function restoreLogin(){try{sessionToken=localStorage.getItem(TOKEN_KEY)||'';}catch(e){sessionToken='';}if(sessionToken){showScanner();}else{initializeGoogleLogin();}}
+
+  function parseQR(raw){let boxId='',soNo='';try{const u=new URL(raw);boxId=u.searchParams.get('box')||u.searchParams.get('boxId')||'';soNo=u.searchParams.get('so')||u.searchParams.get('soNo')||u.searchParams.get('so_no')||'';}catch(e){try{const p=JSON.parse(raw);boxId=p.boxId||p.box||'';soNo=p.soNo||p.so||p.so_no||'';}catch(e2){if(/^BOX-[A-Z0-9-]+$/i.test(String(raw).trim()))boxId=String(raw).trim();}}return{boxId:String(boxId).trim(),soNo:String(soNo).trim()};}
+  async function startCamera(){if(scanner||busy)return;if(!sessionToken){statusEl.textContent='Login required.';return;}if(!window.isSecureContext||!navigator.mediaDevices){statusEl.textContent='Camera ke liye HTTPS browser required hai.';return;}if(typeof Html5Qrcode==='undefined'){statusEl.textContent='QR scanner library load nahi hui. Internet check karein.';return;}scanner=new Html5Qrcode('reader',{verbose:false,formatsToSupport:[Html5QrcodeSupportedFormats.QR_CODE]});statusEl.textContent='Camera starting...';try{await scanner.start({facingMode:'environment'},{fps:10,disableFlip:false},async function(raw){if(busy)return;busy=true;const q=parseQR(raw);if(!q.boxId){statusEl.textContent='QR mein valid Box ID nahi mila.';busy=false;return;}await stopCamera();lookupBox(q.boxId,q.soNo);});statusEl.textContent='Camera ready — QR ko camera ke poore frame mein laayein.';}catch(e){scanner=null;statusEl.textContent='Camera error: '+(e.message||e);}}
+  async function stopCamera(){if(!scanner)return;const old=scanner;scanner=null;try{if(old.isScanning)await old.stop();old.clear();}catch(e){}}
+  async function resetScanner(){await stopCamera();busy=false;document.getElementById('details').classList.add('hidden');statusEl.textContent='Ready. Agla Box QR scan karein.';}
+  function lookupBox(boxId,soNo){if(!sessionToken){statusEl.textContent='Session expire ho gaya. Dobara login karein.';busy=false;return;}statusEl.textContent='Box details loading: '+boxId;sendRequest({action:'lookup',token:sessionToken,boxId:boxId,soNo:soNo||''},function(res){if(res&&res.success){showBox(res);}else{statusEl.textContent='Lookup failed: '+((res&&res.message)||'Unknown ERP error');busy=false;}});}
+  function showBox(result){document.getElementById('details').classList.remove('hidden');document.getElementById('boxTitle').textContent='BOX: '+result.boxId+' | '+result.status;document.getElementById('boxMeta').textContent='SO: '+result.soNo+' | PO: '+result.poNo+' | Total Qty: '+result.totalQty+' | Weight: '+Number(result.totalWeight||0).toFixed(3)+' KG';const body=document.getElementById('parts');body.innerHTML='';(result.parts||[]).forEach(p=>{const tr=document.createElement('tr');[p.partCode,p.partName,p.length,p.width,p.thickness,p.material,p.allocatedQty!=null?p.allocatedQty:(p.packedQty!=null?p.packedQty:'-')].forEach(v=>{const td=document.createElement('td');td.textContent=v==null||v===''?'-':v;tr.appendChild(td);});body.appendChild(tr);});statusEl.textContent=(result.parts||[]).length+' part line(s) found. Read-only lookup complete.';busy=false;}
+  function searchPartCode(){const code=document.getElementById('partCodeInput').value.trim();if(!code){statusEl.textContent='Part Code enter karein.';return;}statusEl.textContent='Matching dispatched boxes search ho rahe hain...';sendRequest({action:'partsearch',token:sessionToken,partCode:code},function(res){if(!res||!res.success){statusEl.textContent='Search failed: '+((res&&res.message)||'Unknown error');return;}const target=document.getElementById('matches');target.innerHTML='';(res.boxes||[]).forEach(b=>{const btn=document.createElement('button');btn.className='secondary';btn.textContent=b.boxId+' | SO '+b.soNo+' | PO '+b.poNo;btn.onclick=()=>lookupBox(b.boxId,b.soNo);target.appendChild(btn);});document.getElementById('searchResults').classList.remove('hidden');statusEl.textContent=(res.boxes||[]).length+' matching dispatched box(es) found.';});}
+  window.addEventListener('beforeunload',stopCamera);restoreLogin();
+</script>
+</body>
+</html>
