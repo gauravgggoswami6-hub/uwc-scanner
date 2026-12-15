@@ -111,7 +111,7 @@
       if (!pendingRequests[requestId]) return;
       delete pendingRequests[requestId];
       callback({ success:false, message:'ERP response timeout. Internet check karke dobara try karein.' }, '');
-    }, 20000);
+    }, 30000);
     const form = document.createElement('form');
     form.method = 'POST'; form.action = ERP_URL; form.target = 'erpPostFrame'; form.style.display = 'none';
     Object.keys(fields).forEach(function(key) {
@@ -245,8 +245,12 @@
             resultBox.textContent = 'INVALID QR: Box ID missing ya invalid hai.';
             processing = false; return;
           }
-          await stopScan();
-          sendToERP(boxId, soNo, scanMode);
+          // Show immediate acknowledgement as soon as QR is decoded.
+          // Do not wait for camera shutdown before sending the ERP request.
+          const confirmedMode = scanMode;
+          resultBox.textContent = 'QR SCANNED ✓\\nSaving ' + confirmedMode + ' to ERP...\\nSO: ' + (soNo || '-') + '\\nBox: ' + boxId;
+          stopScan().catch(function(error) { console.log('Camera stop:', error); });
+          sendToERP(boxId, soNo, confirmedMode);
         }
       );
       resultBox.textContent = mode + ' CAMERA READY - QR ko camera ke poore frame mein laayein. Camera stable rakhein.';
